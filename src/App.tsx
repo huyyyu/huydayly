@@ -51,6 +51,7 @@ import {
 import { createSamplePhysicsScanFile } from './lib/sampleScan';
 import { exportPagesToPdfFile } from './lib/exportDocument';
 import { runLocalPageTextExtraction } from './lib/localOcr';
+import { digitizePageDirectInBrowser } from './lib/directGeminiClient';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { UploadDropzone } from './components/UploadDropzone';
 import { PhysicsPaperView } from './components/PhysicsPaperView';
@@ -98,6 +99,7 @@ export default function App() {
     }
   });
   const [hasServerKey, setHasServerKey] = useState<boolean>(true);
+  const [hasBackendApi, setHasBackendApi] = useState<boolean>(true);
   const [isApiModalOpen, setIsApiModalOpen] = useState<boolean>(false);
 
   const [model, setModel] = useState<GeminiModelId>(() => {
@@ -151,18 +153,30 @@ export default function App() {
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [globalNotice, setGlobalNotice] = useState<{ type: 'error' | 'info'; message: string } | null>(null);
 
-  // Check if server already provides default GEMINI_API_KEY
+  // Check if Express backend (/api/status) is running & whether it provides a default server key
   useEffect(() => {
     let active = true;
     fetch('/api/status')
-      .then((res) => res.json())
-      .then((data: { hasServerKey?: boolean }) => {
-        if (active && typeof data.hasServerKey === 'boolean') {
-          setHasServerKey(data.hasServerKey);
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Backend not available');
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          throw new Error('Non-JSON response from static host');
+        }
+        return (await res.json()) as { hasServerKey?: boolean };
+      })
+      .then((data) => {
+        if (active) {
+          setHasBackendApi(true);
+          setHasServerKey(Boolean(data.hasServerKey));
         }
       })
       .catch(() => {
-        // default silently
+        if (active) {
+          // Static hosting (GitHub Pages, Vercel static, Netlify) -> switch to direct browser Gemini API
+          setHasBackendApi(false);
+          setHasServerKey(false);
+        }
       });
     return () => {
       active = false;
@@ -334,6 +348,42 @@ export default function App() {
     signal?: AbortSignal,
     studyMode?: boolean
   ): Promise<{ markdown: string; usage?: TokenUsageInfo; adaptedForStudy?: boolean }> => {
+    const runDirectBrowserCall = async () => {
+      try {
+        const directRes = await digitizePageDirectInBrowser({
+          apiKey: savedApiKey,
+          base64,
+          mimeType,
+          pageNumber,
+          selectedModel,
+          figureMode,
+          studyMode: Boolean(studyMode),
+          signal,
+        });
+        setQuotaUsage((prev) => recordQuotaRequest(prev, true, directRes.usage));
+        return {
+          markdown: directRes.markdown,
+          usage: directRes.usage,
+          adaptedForStudy: directRes.adaptedForStudy,
+        };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        setQuotaUsage((prev) => recordQuotaRequest(prev, false));
+        const typed = err as Error & { statusCode?: number };
+        if (typed.statusCode === 401) {
+          setIsApiModalOpen(true);
+        }
+        throw err;
+      }
+    };
+
+    // On static hosts (GitHub Pages / Vercel static / Netlify) without Express backend, call Gemini directly
+    if (!hasBackendApi) {
+      return runDirectBrowserCall();
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -341,21 +391,41 @@ export default function App() {
       headers['x-gemini-api-key'] = savedApiKey.trim();
     }
 
-    const res = await fetch('/api/digitize', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        imageBase64: base64,
-        mimeType,
-        model: selectedModel,
-        pageNumber,
-        figureMode,
-        studyMode: Boolean(studyMode),
-      }),
-      signal,
-    });
+    let res: Response;
+    try {
+      res = await fetch('/api/digitize', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType,
+          model: selectedModel,
+          pageNumber,
+          figureMode,
+          studyMode: Boolean(studyMode),
+        }),
+        signal,
+      });
+    } catch (fetchErr) {
+      if (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') {
+        throw fetchErr;
+      }
+      setHasBackendApi(false);
+      setHasServerKey(false);
+      return runDirectBrowserCall();
+    }
 
-    const data = (await res.json().catch(() => ({}))) as {
+    const contentType = res.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+
+    // Static hosting returns non-JSON 404/405 for POST /api/digitize -> seamlessly fall back to direct browser call
+    if ((res.status === 404 || res.status === 405) && !isJson) {
+      setHasBackendApi(false);
+      setHasServerKey(false);
+      return runDirectBrowserCall();
+    }
+
+    const data = (isJson ? await res.json().catch(() => ({})) : {}) as {
       markdown?: string;
       error?: string;
       statusCode?: number;
@@ -365,6 +435,13 @@ export default function App() {
       adaptedForStudy?: boolean;
       usage?: TokenUsageInfo;
     };
+
+    // Also detect static hosts that return empty/generic 404 without our structured error fields
+    if ((res.status === 404 || res.status === 405) && !data.error && !data.rawError) {
+      setHasBackendApi(false);
+      setHasServerKey(false);
+      return runDirectBrowserCall();
+    }
 
     if (!res.ok) {
       setQuotaUsage((prev) => recordQuotaRequest(prev, false, data.usage));
