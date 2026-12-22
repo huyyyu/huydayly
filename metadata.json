@@ -1,0 +1,6 @@
+{
+  "name": "PhysDoc — Số hóa & Phục hồi Tài liệu Vật lý",
+  "description": "Ứng dụng số hóa và phục hồi tài liệu Vật lý từ bản scan hoặc PDF chất lượng kém sang văn bản chuẩn in ấn với công thức LaTeX sắc nét và hình vẽ SVG sạch sẽ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
