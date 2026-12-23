@@ -170,8 +170,8 @@ export async function renderSessionPage(
   try {
     const baseViewport = page.getViewport({ scale: 1 });
     const maxSide = Math.max(baseViewport.width, baseViewport.height);
-    // Target ~1850px on longest side for sharp LaTeX subscript/diagram OCR while keeping memory low
-    const desiredScale = Math.min(2.2, Math.max(1.35, 1850 / maxSide));
+    // Crisp ~1650px render for local figure cropping & preview while staying fast & memory-light
+    const desiredScale = Math.min(2.0, Math.max(1.3, 1650 / maxSide));
     const cappedScale = Math.min(desiredScale, MAX_RENDER_DIMENSION / maxSide);
     const viewport = page.getViewport({ scale: cappedScale });
 
@@ -194,8 +194,34 @@ export async function renderSessionPage(
     }).promise;
 
     const mimeType: 'image/jpeg' = 'image/jpeg';
-    const dataUrl = canvas.toDataURL(mimeType, 0.9);
-    const base64 = dataUrl.split(',')[1] || '';
+    const dataUrl = canvas.toDataURL(mimeType, 0.88);
+
+    // Downscale AI upload copy to max ~1320px @ 0.78 JPEG (~60% smaller payload -> faster Gemini Vision latency)
+    const aiMaxDim = 1320;
+    let base64: string;
+    if (Math.max(canvas.width, canvas.height) > aiMaxDim) {
+      const ratio = aiMaxDim / Math.max(canvas.width, canvas.height);
+      const aiCanvas = document.createElement('canvas');
+      aiCanvas.width = Math.round(canvas.width * ratio);
+      aiCanvas.height = Math.round(canvas.height * ratio);
+      const aiCtx = aiCanvas.getContext('2d', { alpha: false });
+      if (aiCtx) {
+        aiCtx.fillStyle = '#FFFFFF';
+        aiCtx.fillRect(0, 0, aiCanvas.width, aiCanvas.height);
+        aiCtx.imageSmoothingEnabled = true;
+        aiCtx.imageSmoothingQuality = 'high';
+        aiCtx.drawImage(canvas, 0, 0, aiCanvas.width, aiCanvas.height);
+        const aiUrl = aiCanvas.toDataURL(mimeType, 0.78);
+        base64 = aiUrl.split(',')[1] || '';
+      } else {
+        base64 = dataUrl.split(',')[1] || '';
+      }
+      aiCanvas.width = 0;
+      aiCanvas.height = 0;
+    } else {
+      const aiUrl = canvas.toDataURL(mimeType, 0.8);
+      base64 = aiUrl.split(',')[1] || '';
+    }
 
     // Release canvas backing memory immediately (critical for 100MB multi-page PDFs)
     canvas.width = 0;
