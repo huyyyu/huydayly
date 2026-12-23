@@ -98,6 +98,13 @@ function enhanceScannedFigureImageData(imageData: ImageData): ImageData {
   const blackPoint = 28;
   const denom = Math.max(1, whitePoint - blackPoint);
 
+  // Precompute 256-entry gamma contrast LUT (~10-15x faster than Math.pow per pixel)
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    const norm = Math.max(0, Math.min(1, (v - blackPoint) / denom));
+    lut[v] = Math.round(Math.pow(norm, 1.18) * 255);
+  }
+
   // Pass 1: Background whitening & ink contrast curve
   const stretched = new Uint8ClampedArray(data.length);
   for (let i = 0; i < data.length; i += 4) {
@@ -105,8 +112,8 @@ function enhanceScannedFigureImageData(imageData: ImageData): ImageData {
     const g = data[i + 1];
     const b = data[i + 2];
     const luma = (r * 77 + g * 150 + b * 29) >> 8;
-    const maxC = Math.max(r, g, b);
-    const minC = Math.min(r, g, b);
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
     const chroma = maxC - minC;
 
     // Neutral bright background pixels snap cleanly to pure white #FFFFFF
@@ -118,17 +125,9 @@ function enhanceScannedFigureImageData(imageData: ImageData): ImageData {
       continue;
     }
 
-    // Stretch contrast cleanly & apply slight gamma darkening to strengthen thin dashed gridlines
-    const mapChannel = (c: number) => {
-      const norm = Math.max(0, Math.min(1, (c - blackPoint) / denom));
-      // Gamma 1.18 deepens mid-gray scan lines cleanly without crushing brights
-      const curved = Math.pow(norm, 1.18);
-      return Math.round(curved * 255);
-    };
-
-    stretched[i] = mapChannel(r);
-    stretched[i + 1] = mapChannel(g);
-    stretched[i + 2] = mapChannel(b);
+    stretched[i] = lut[r];
+    stretched[i + 1] = lut[g];
+    stretched[i + 2] = lut[b];
     stretched[i + 3] = 255;
   }
 
