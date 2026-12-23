@@ -514,141 +514,178 @@ export default function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    for (let idx = 0; idx < targetPageNumbers.length; idx++) {
-      if (cancelRequestedRef.current) break;
+    // Serialize pdf.js page canvas rendering to keep RAM low on 100MB PDFs,
+    // while running up to 3 Gemini API digitization requests concurrently (~3-4x faster!)
+    const CONCURRENCY = Math.min(3, targetPageNumbers.length);
+    let nextQueueIdx = 0;
+    let finishedCount = 0;
+    let renderQueue: Promise<unknown> = Promise.resolve();
+    const activePagesSet = new Set<number>();
 
-      const pageNumber = targetPageNumbers[idx];
-      setCurrentProcessingPage(pageNumber);
-      setProgressStageText(`Đang cắt ảnh trang ${pageNumber}/${safeEnd} bằng pdf.js...`);
+    const updateProgressStatus = () => {
+      if (cancelRequestedRef.current) return;
+      const activeList = Array.from(activePagesSet).sort((a, b) => a - b);
+      const pct = Math.round((finishedCount / Math.max(1, targetPageNumbers.length)) * 100);
+      if (activeList.length > 1) {
+        setProgressStageText(
+          `Đang số hóa song song trang ${activeList.join(', ')} · hoàn tất ${finishedCount}/${targetPageNumbers.length} (${pct}%)`
+        );
+      } else if (activeList.length === 1) {
+        setProgressStageText(
+          `Đang xử lý trang ${activeList[0]}/${safeEnd} · hoàn tất ${finishedCount}/${targetPageNumbers.length} (${pct}%)`
+        );
+      }
+    };
 
-      setPages((prev) =>
-        prev.map((item) =>
-          item.pageNumber === pageNumber
-            ? { ...item, status: 'rendering', error: undefined }
-            : item
-        )
-      );
+    const renderPageSerialized = (pageNum: number) => {
+      const task = renderQueue.then(() => renderSessionPage(session, pageNum));
+      renderQueue = task.catch(() => undefined);
+      return task;
+    };
 
-      try {
-        const rendered = await renderSessionPage(session, pageNumber);
-        if (cancelRequestedRef.current) break;
+    const runWorker = async () => {
+      while (!cancelRequestedRef.current) {
+        const myIdx = nextQueueIdx++;
+        if (myIdx >= targetPageNumbers.length) break;
+
+        const pageNumber = targetPageNumbers[myIdx];
+        activePagesSet.add(pageNumber);
+        setCurrentProcessingPage(pageNumber);
+        updateProgressStatus();
 
         setPages((prev) =>
           prev.map((item) =>
             item.pageNumber === pageNumber
-              ? {
-                  ...item,
-                  status: 'processing',
-                  originalDataUrl: rendered.dataUrl,
-                  mimeType: rendered.mimeType,
-                }
+              ? { ...item, status: 'rendering', error: undefined }
               : item
           )
         );
 
-        const pct = Math.round(((idx + 0.5) / targetPageNumbers.length) * 100);
-        setProgressStageText(`Đang xử lý trang ${pageNumber}/${safeEnd} (${pct}%)`);
+        try {
+          const rendered = await renderPageSerialized(pageNumber);
+          if (cancelRequestedRef.current) break;
 
-        const { markdown } = await callDigitizeApi(
-          rendered.base64,
-          rendered.mimeType,
-          pageNumber,
-          model,
-          controller.signal
-        );
-
-        setPages((prev) =>
-          prev.map((item) =>
-            item.pageNumber === pageNumber
-              ? {
-                  ...item,
-                  status: 'done',
-                  markdown,
-                  originalAiMarkdown: markdown,
-                  modelUsed: model,
-                  error: undefined,
-                  errorStatusCode: undefined,
-                  errorRawMessage: undefined,
-                  errorKind: undefined,
-                }
-              : item
-          )
-        );
-
-        if (idx === 0) {
-          setActivePageIdx(0);
-        }
-
-        // Add a gentle 1.5s pause between pages to respect Free Tier rate limits (RPM / RPD)
-        if (idx < targetPageNumbers.length - 1 && !cancelRequestedRef.current) {
-          setProgressStageText(`Đã xong trang ${pageNumber}. Đợi 1.5 giây để tránh quá tải API...`);
-          await new Promise((r) => setTimeout(r, 1500));
-        }
-      } catch (err) {
-        if (cancelRequestedRef.current || (err instanceof DOMException && err.name === 'AbortError')) {
           setPages((prev) =>
             prev.map((item) =>
-              item.pageNumber === pageNumber && item.status !== 'done'
-                ? { ...item, status: 'pending', error: 'Đã dừng xử lý theo yêu cầu.' }
+              item.pageNumber === pageNumber
+                ? {
+                    ...item,
+                    status: 'processing',
+                    originalDataUrl: rendered.dataUrl,
+                    mimeType: rendered.mimeType,
+                  }
                 : item
             )
           );
-          break;
-        }
-        const typedErr = err as Error & {
-          statusCode?: number;
-          rawError?: string;
-          errorKind?: DigitizedPage['errorKind'];
-          modelUsed?: string;
-        };
+          updateProgressStatus();
 
-        // If Google API blocks a page with copyright/recitation, auto-recover locally via
-        // pure-white scan restoration (100% browser-local, keeps exact formulas & graphs for PDF)
-        if (typedErr.errorKind === 'recitation') {
-          const restoredMarkdown = `[[FIGURE: 0, 0, 1000, 1000 | Trang ${pageNumber} phục hồi sắc nét trực tiếp từ bản gốc]]`;
+          const { markdown } = await callDigitizeApi(
+            rendered.base64,
+            rendered.mimeType,
+            pageNumber,
+            model,
+            controller.signal
+          );
+
           setPages((prev) =>
             prev.map((item) =>
               item.pageNumber === pageNumber
                 ? {
                     ...item,
                     status: 'done',
-                    markdown: restoredMarkdown,
-                    originalAiMarkdown: restoredMarkdown,
+                    markdown,
+                    originalAiMarkdown: markdown,
+                    modelUsed: model,
                     error: undefined,
                     errorStatusCode: undefined,
                     errorRawMessage: undefined,
                     errorKind: undefined,
-                    recoveryMode: 'scan-restore',
-                    recoveryNote:
-                      'Google API tự động chặn trang này do trùng lặp đề công khai — hệ thống đã tự tẩy trắng nền & làm nét trực tiếp từ bản gốc (giữ nguyên 100% chữ, công thức và đồ thị, sẵn sàng xuất PDF).',
+                    recoveryMode: undefined,
+                    recoveryNote: undefined,
                   }
                 : item
             )
           );
-          if (idx === 0) {
+
+          if (myIdx === 0) {
             setActivePageIdx(0);
           }
-          continue;
-        }
+        } catch (err) {
+          if (cancelRequestedRef.current || (err instanceof DOMException && err.name === 'AbortError')) {
+            setPages((prev) =>
+              prev.map((item) =>
+                item.pageNumber === pageNumber && item.status !== 'done'
+                  ? { ...item, status: 'pending', error: 'Đã dừng xử lý theo yêu cầu.' }
+                  : item
+              )
+            );
+            break;
+          }
+          const typedErr = err as Error & {
+            statusCode?: number;
+            rawError?: string;
+            errorKind?: DigitizedPage['errorKind'];
+            modelUsed?: string;
+          };
 
-        const msg = typedErr instanceof Error ? typedErr.message : 'Lỗi không xác định khi số hóa trang.';
-        setPages((prev) =>
-          prev.map((item) =>
-            item.pageNumber === pageNumber
-              ? {
-                  ...item,
-                  status: 'error',
-                  error: msg,
-                  errorStatusCode: typedErr.statusCode,
-                  errorRawMessage: typedErr.rawError,
-                  errorKind: typedErr.errorKind,
-                  modelUsed: typedErr.modelUsed || model,
-                }
-              : item
-          )
-        );
+          // If Google API blocks a page with copyright/recitation, auto-recover locally via
+          // pure-white scan restoration (100% browser-local, keeps exact formulas & graphs for PDF)
+          if (typedErr.errorKind === 'recitation') {
+            const restoredMarkdown = `[[FIGURE: 0, 0, 1000, 1000 | Trang ${pageNumber} phục hồi sắc nét trực tiếp từ bản gốc]]`;
+            setPages((prev) =>
+              prev.map((item) =>
+                item.pageNumber === pageNumber
+                  ? {
+                      ...item,
+                      status: 'done',
+                      markdown: restoredMarkdown,
+                      originalAiMarkdown: restoredMarkdown,
+                      error: undefined,
+                      errorStatusCode: undefined,
+                      errorRawMessage: undefined,
+                      errorKind: undefined,
+                      recoveryMode: 'scan-restore',
+                      recoveryNote:
+                        'Google API tự động chặn trang này do trùng lặp đề công khai — hệ thống đã tự tẩy trắng nền & làm nét trực tiếp từ bản gốc (giữ nguyên 100% chữ, công thức và đồ thị, sẵn sàng xuất PDF).',
+                    }
+                  : item
+              )
+            );
+            if (myIdx === 0) {
+              setActivePageIdx(0);
+            }
+          } else {
+            const msg =
+              typedErr instanceof Error ? typedErr.message : 'Lỗi không xác định khi số hóa trang.';
+            setPages((prev) =>
+              prev.map((item) =>
+                item.pageNumber === pageNumber
+                  ? {
+                      ...item,
+                      status: 'error',
+                      error: msg,
+                      errorStatusCode: typedErr.statusCode,
+                      errorRawMessage: typedErr.rawError,
+                      errorKind: typedErr.errorKind,
+                      modelUsed: typedErr.modelUsed || model,
+                    }
+                  : item
+              )
+            );
+            // Only pause briefly if the API signals rate limiting (HTTP 429)
+            if (typedErr.statusCode === 429 && !cancelRequestedRef.current) {
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+          }
+        } finally {
+          activePagesSet.delete(pageNumber);
+          finishedCount++;
+          updateProgressStatus();
+        }
       }
-    }
+    };
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => runWorker()));
 
     setIsProcessing(false);
     setCurrentProcessingPage(null);
