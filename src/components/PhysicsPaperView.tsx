@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { DocumentFontFamily } from '../types';
 import { cropAndEnhanceFiguresFromScan } from '../lib/cropEnhanceFigure';
-import { renderPhysicsMarkdownToHtml } from '../lib/renderPhysicsMarkdown';
+import { renderPhysicsMarkdownToHtml, sanitizeEditedHtml } from '../lib/renderPhysicsMarkdown';
 
 interface PhysicsPaperViewProps {
   markdown: string;
+  editedHtml?: string;
   originalDataUrl?: string;
   pageNumber: number;
   fontFamily: DocumentFontFamily;
@@ -14,6 +15,7 @@ interface PhysicsPaperViewProps {
 
 export const PhysicsPaperView: React.FC<PhysicsPaperViewProps> = ({
   markdown,
+  editedHtml,
   originalDataUrl = '',
   pageNumber,
   fontFamily,
@@ -23,7 +25,7 @@ export const PhysicsPaperView: React.FC<PhysicsPaperViewProps> = ({
   const [figureImages, setFigureImages] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!originalDataUrl || !markdown.includes('[[FIGURE:')) {
+    if (editedHtml || !originalDataUrl || !markdown.includes('[[FIGURE:')) {
       setFigureImages({});
       return;
     }
@@ -42,15 +44,18 @@ export const PhysicsPaperView: React.FC<PhysicsPaperViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [originalDataUrl, markdown]);
+  }, [editedHtml, originalDataUrl, markdown]);
 
   const renderedHtml = useMemo(() => {
+    if (editedHtml && editedHtml.trim().length > 0) {
+      return sanitizeEditedHtml(editedHtml);
+    }
     return renderPhysicsMarkdownToHtml(markdown, {
       pageScope: `p${pageNumber}_${scopeSuffix}`,
       katexOutput: 'htmlAndMathml',
       figureImages,
     });
-  }, [markdown, pageNumber, scopeSuffix, figureImages]);
+  }, [editedHtml, markdown, pageNumber, scopeSuffix, figureImages]);
 
   const fontClass =
     fontFamily === 'arial'
@@ -62,7 +67,7 @@ export const PhysicsPaperView: React.FC<PhysicsPaperViewProps> = ({
   return (
     <div
       className={`physics-paper ${fontClass} ${className}`}
-      // Content is strictly sanitized by DOMPurify + KaTeX trust:false inside renderPhysicsMarkdownToHtml
+      // Content is strictly sanitized by DOMPurify + KaTeX trust:false
       dangerouslySetInnerHTML={{ __html: renderedHtml }}
     />
   );
