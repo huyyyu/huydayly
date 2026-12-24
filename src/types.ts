@@ -59,6 +59,7 @@ export interface DigitizedPage {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
   markdown: string;
   originalAiMarkdown: string;
+  editedHtml?: string;
   error?: string;
   errorStatusCode?: number;
   errorRawMessage?: string;
