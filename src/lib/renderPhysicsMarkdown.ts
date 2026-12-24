@@ -136,13 +136,84 @@ function renderMathFragment(
   displayMode: boolean,
   katexOutput: 'htmlAndMathml' | 'mathml' | 'html'
 ): string {
-  return katex.renderToString(expr.trim(), {
+  const trimmed = expr.trim();
+  const rendered = katex.renderToString(trimmed, {
     displayMode,
     throwOnError: false,
     strict: false,
     trust: false,
     output: katexOutput,
   });
+  return `<span class="physdoc-math-atom" data-latex="${escapeAttr(trimmed)}" data-display="${displayMode ? '1' : '0'}">${rendered}</span>`;
+}
+
+/**
+ * Converts a LaTeX expression into clean readable Unicode text (e.g. \omega -> ω, \varphi -> φ)
+ * so non-technical users can convert a formula to plain keyboard-editable text in 1 click.
+ */
+export function latexToReadableUnicode(expr: string): string {
+  let out = expr.trim();
+  out = out.replace(/\\text\{([^}]*)\}/g, '$1');
+  out = out.replace(/\\mathrm\{([^}]*)\}/g, '$1');
+  out = out.replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)');
+  out = out.replace(/\\sqrt\{([^}]*)\}/g, '√($1)');
+  out = out.replace(/\\left|\\right/g, '');
+  const replacements: Array<[RegExp, string]> = [
+    [/\\omega\b/g, 'ω'],
+    [/\\Omega\b/g, 'Ω'],
+    [/\\varphi\b/g, 'φ'],
+    [/\\phi\b/g, 'φ'],
+    [/\\pi\b/g, 'π'],
+    [/\\Delta\b/g, 'Δ'],
+    [/\\delta\b/g, 'δ'],
+    [/\\lambda\b/g, 'λ'],
+    [/\\alpha\b/g, 'α'],
+    [/\\beta\b/g, 'β'],
+    [/\\gamma\b/g, 'γ'],
+    [/\\mu\b/g, 'μ'],
+    [/\\theta\b/g, 'θ'],
+    [/\\rho\b/g, 'ρ'],
+    [/\\sigma\b/g, 'σ'],
+    [/\\pm\b/g, '±'],
+    [/\\times\b/g, '×'],
+    [/\\cdot\b/g, '·'],
+    [/\\leq?\b/g, '≤'],
+    [/\\geq?\b/g, '≥'],
+    [/\\neq?\b/g, '≠'],
+    [/\\approx\b/g, '≈'],
+    [/\\infty\b/g, '∞'],
+    [/\\circ\b/g, '°'],
+    [/\\to\b|\\rightarrow\b/g, '→'],
+    [/\\cos\b/g, 'cos'],
+    [/\\sin\b/g, 'sin'],
+    [/\\tan\b/g, 'tan'],
+    [/\\cot\b/g, 'cot'],
+    [/\\log\b/g, 'log'],
+    [/\\ln\b/g, 'ln'],
+    [/\\,/g, ' '],
+    [/\\;/g, ' '],
+    [/\\!/g, ''],
+  ];
+  for (const [re, rep] of replacements) {
+    out = out.replace(re, rep);
+  }
+  out = out.replace(/\\vec\{([^}]*)\}/g, '$1⃗');
+  out = out.replace(/[{}]/g, '');
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Sanitizes visually edited HTML before storing or rendering into PDF so no scripts,
+ * event handlers, or contenteditable editor chrome leak into the saved document.
+ */
+export function sanitizeEditedHtml(rawHtml: string): string {
+  const clean = DOMPurify.sanitize(rawHtml, {
+    USE_PROFILES: { html: true, svg: true, mathMl: true },
+    ADD_ATTR: ['data-latex', 'data-display', 'style', 'class', 'aria-hidden'],
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'button'],
+    FORBID_ATTR: ['contenteditable', 'spellcheck', 'onerror', 'onload', 'onclick'],
+  });
+  return clean;
 }
 
 const FIGURE_TAG_REGEX =
