@@ -18,6 +18,7 @@ import {
   Columns2,
   ScrollText,
   Image as ImageIcon,
+  X,
 } from 'lucide-react';
 import type {
   DigitizedPage,
@@ -56,6 +57,8 @@ import { ApiKeyModal } from './components/ApiKeyModal';
 import { UploadDropzone } from './components/UploadDropzone';
 import { PhysicsPaperView } from './components/PhysicsPaperView';
 import { PageEditorPanel } from './components/PageEditorPanel';
+import { VisualWordPageEditor } from './components/VisualWordPageEditor';
+import { PdfPreExportStudioModal } from './components/PdfPreExportStudioModal';
 
 /** Classic Vietnamese institutional Physics Atom Emblem (SVG) */
 const PhysicsEmblem: React.FC = () => (
@@ -148,6 +151,8 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [activePageIdx, setActivePageIdx] = useState<number>(0);
   const [editingPageNumber, setEditingPageNumber] = useState<number | null>(null);
+  const [isRawCodeEditMode, setIsRawCodeEditMode] = useState<boolean>(false);
+  const [isPdfStudioOpen, setIsPdfStudioOpen] = useState<boolean>(false);
   const [scanZoom, setScanZoom] = useState<number>(100);
   const [showContinuousScans, setShowContinuousScans] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
@@ -958,12 +963,47 @@ export default function App() {
   const handleUpdatePageMarkdown = (pageNumber: number, nextMarkdown: string) => {
     setPages((prev) =>
       prev.map((item) =>
-        item.pageNumber === pageNumber ? { ...item, markdown: nextMarkdown } : item
+        item.pageNumber === pageNumber
+          ? { ...item, markdown: nextMarkdown, editedHtml: undefined }
+          : item
       )
     );
   };
 
-  const completedPages = pages.filter((p) => p.markdown.trim().length > 0);
+  const handleUpdatePageHtml = (pageNumber: number, nextHtml: string) => {
+    setPages((prev) =>
+      prev.map((item) =>
+        item.pageNumber === pageNumber ? { ...item, editedHtml: nextHtml } : item
+      )
+    );
+  };
+
+  const handleResetPageHtml = (pageNumber: number) => {
+    setPages((prev) =>
+      prev.map((item) =>
+        item.pageNumber === pageNumber
+          ? { ...item, editedHtml: undefined, markdown: item.originalAiMarkdown || item.markdown }
+          : item
+      )
+    );
+  };
+
+  /** Removes a page completely from the current document & final PDF export */
+  const handleRemovePage = (pageNumber: number) => {
+    setPages((prev) => {
+      const next = prev.filter((item) => item.pageNumber !== pageNumber);
+      setActivePageIdx((curr) => {
+        if (next.length === 0) return 0;
+        return Math.min(curr, next.length - 1);
+      });
+      return next;
+    });
+    setEditingPageNumber((curr) => (curr === pageNumber ? null : curr));
+  };
+
+  const completedPages = pages.filter(
+    (p) => (p.editedHtml && p.editedHtml.trim().length > 0) || p.markdown.trim().length > 0
+  );
   const doneOrErrorCount = pages.filter((p) => p.status === 'done' || p.status === 'error').length;
   const progressPercent =
     pages.length > 0 ? Math.round((doneOrErrorCount / pages.length) * 100) : 0;
@@ -1470,9 +1510,9 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Right Pane: Restored Pure-White Document + Direct Editor */}
-                    <div className="bg-white border border-[#D6CCB8] rounded-md overflow-hidden flex flex-col">
-                      <div className="px-4 py-2.5 border-b border-[#D6CCB8] bg-[#EFEAD8] flex flex-wrap items-center justify-between gap-2">
+                    {/* Right Pane: Restored Pure-White Document + Direct Word-Style Editor */}
+                    <div className="relative group bg-white border border-[#D6CCB8] rounded-md overflow-hidden flex flex-col">
+                      <div className="px-4 py-2.5 border-b border-[#D6CCB8] bg-[#EFEAD8] flex flex-wrap items-center justify-between gap-2 pr-11">
                         <span className="text-xs sm:text-sm font-bold uppercase tracking-wide text-[#231F1B]">
                           Bản số hóa hoàn thiện (Trang {activePage.pageNumber})
                         </span>
@@ -1483,7 +1523,10 @@ export default function App() {
                             <button
                               type="button"
                               disabled={activePage.status !== 'done' && !activePage.markdown}
-                              onClick={() => setEditingPageNumber(activePage.pageNumber)}
+                              onClick={() => {
+                                setIsRawCodeEditMode(false);
+                                setEditingPageNumber(activePage.pageNumber);
+                              }}
                               className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${
                                 editingPageNumber === activePage.pageNumber
                                   ? 'bg-[#2C5545] text-white'
@@ -1495,7 +1538,10 @@ export default function App() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setEditingPageNumber(null)}
+                              onClick={() => {
+                                setEditingPageNumber(null);
+                                setIsRawCodeEditMode(false);
+                              }}
                               className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                 editingPageNumber !== activePage.pageNumber
                                   ? 'bg-[#7B1E23] text-white'
@@ -1519,6 +1565,17 @@ export default function App() {
                           </button>
                         </div>
                       </div>
+
+                      {/* Hover gray "X" remove button at top-right corner of page */}
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePage(activePage.pageNumber)}
+                        title="Xóa trang này khỏi tài liệu"
+                        aria-label={`Xóa trang ${activePage.pageNumber} khỏi tài liệu`}
+                        className="absolute top-2 right-2 z-10 w-7 h-7 flex items-center justify-center rounded-full text-[#8C8273] hover:text-[#7B1E23] hover:bg-[#E4DCC8] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
 
                       <div className="p-5 sm:p-7 bg-white overflow-auto max-h-[74vh] min-h-[540px] space-y-5">
                         {activePage.status === 'pending' ||
@@ -1673,25 +1730,64 @@ export default function App() {
                               </div>
                             )}
 
-                            {editingPageNumber === activePage.pageNumber && (
-                              <PageEditorPanel
-                                value={activePage.markdown}
-                                originalAiValue={activePage.originalAiMarkdown}
-                                onChange={(next) =>
-                                  handleUpdatePageMarkdown(activePage.pageNumber, next)
-                                }
-                              />
+                            {editingPageNumber === activePage.pageNumber ? (
+                              isRawCodeEditMode ? (
+                                <div className="space-y-4">
+                                  <div className="flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => setIsRawCodeEditMode(false)}
+                                      className="text-xs font-medium text-[#2C5545] hover:underline"
+                                    >
+                                      ← Quay lại chỉnh sửa trực quan như Word
+                                    </button>
+                                  </div>
+                                  <PageEditorPanel
+                                    value={activePage.markdown}
+                                    originalAiValue={activePage.originalAiMarkdown}
+                                    onChange={(next) =>
+                                      handleUpdatePageMarkdown(activePage.pageNumber, next)
+                                    }
+                                  />
+                                  <div className="bg-white px-3 sm:px-6 py-2 mx-auto max-w-[794px]">
+                                    <PhysicsPaperView
+                                      markdown={activePage.markdown}
+                                      editedHtml={activePage.editedHtml}
+                                      originalDataUrl={activePage.originalDataUrl}
+                                      pageNumber={activePage.pageNumber}
+                                      fontFamily={fontFamily}
+                                      scopeSuffix="split"
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="mx-auto max-w-[794px]">
+                                  <VisualWordPageEditor
+                                    markdown={activePage.markdown}
+                                    editedHtml={activePage.editedHtml}
+                                    originalDataUrl={activePage.originalDataUrl}
+                                    pageNumber={activePage.pageNumber}
+                                    fontFamily={fontFamily}
+                                    onChangeHtml={(nextHtml) =>
+                                      handleUpdatePageHtml(activePage.pageNumber, nextHtml)
+                                    }
+                                    onResetToAi={() => handleResetPageHtml(activePage.pageNumber)}
+                                    onSwitchToRawCode={() => setIsRawCodeEditMode(true)}
+                                  />
+                                </div>
+                              )
+                            ) : (
+                              <div className="bg-white px-3 sm:px-6 py-2 mx-auto max-w-[794px]">
+                                <PhysicsPaperView
+                                  markdown={activePage.markdown}
+                                  editedHtml={activePage.editedHtml}
+                                  originalDataUrl={activePage.originalDataUrl}
+                                  pageNumber={activePage.pageNumber}
+                                  fontFamily={fontFamily}
+                                  scopeSuffix="split"
+                                />
+                              </div>
                             )}
-
-                            <div className="bg-white px-3 sm:px-6 py-2 mx-auto max-w-[794px]">
-                              <PhysicsPaperView
-                                markdown={activePage.markdown}
-                                originalDataUrl={activePage.originalDataUrl}
-                                pageNumber={activePage.pageNumber}
-                                fontFamily={fontFamily}
-                                scopeSuffix="split"
-                              />
-                            </div>
                           </>
                         )}
                       </div>
@@ -1722,9 +1818,9 @@ export default function App() {
                       return (
                         <article
                           key={page.pageNumber}
-                          className="bg-white border border-[#D6CCB8] rounded-md overflow-hidden"
+                          className="relative group bg-white border border-[#D6CCB8] rounded-md overflow-hidden"
                         >
-                          <div className="px-4 py-2.5 bg-[#EFEAD8] border-b border-[#D6CCB8] flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="px-4 py-2.5 bg-[#EFEAD8] border-b border-[#D6CCB8] flex flex-wrap items-center justify-between gap-2 pr-11 text-xs">
                             <div className="flex items-center gap-2">
                               <span className="font-bold uppercase text-[#231F1B] font-mono tabular-nums">
                                 Trang {page.pageNumber}
@@ -1762,9 +1858,10 @@ export default function App() {
                               {page.status === 'done' && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setEditingPageNumber(isEditingThis ? null : page.pageNumber)
-                                  }
+                                  onClick={() => {
+                                    setIsRawCodeEditMode(false);
+                                    setEditingPageNumber(isEditingThis ? null : page.pageNumber);
+                                  }}
                                   className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border ${
                                     isEditingThis
                                       ? 'bg-[#2C5545] text-white border-[#2C5545]'
@@ -1777,6 +1874,17 @@ export default function App() {
                               )}
                             </div>
                           </div>
+
+                          {/* Hover gray "X" remove button at top-right corner of page */}
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePage(page.pageNumber)}
+                            title="Xóa trang này khỏi tài liệu"
+                            aria-label={`Xóa trang ${page.pageNumber} khỏi tài liệu`}
+                            className="absolute top-2 right-2 z-10 w-7 h-7 flex items-center justify-center rounded-full text-[#8C8273] hover:text-[#7B1E23] hover:bg-[#E4DCC8] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
 
                           <div
                             className={`p-5 sm:p-7 bg-white ${
@@ -1884,24 +1992,64 @@ export default function App() {
                                       </div>
                                     </div>
                                   )}
-                                  {isEditingThis && (
-                                    <PageEditorPanel
-                                      value={page.markdown}
-                                      originalAiValue={page.originalAiMarkdown}
-                                      onChange={(next) =>
-                                        handleUpdatePageMarkdown(page.pageNumber, next)
-                                      }
-                                    />
+                                  {isEditingThis ? (
+                                    isRawCodeEditMode ? (
+                                      <div className="space-y-4">
+                                        <div className="flex justify-end">
+                                          <button
+                                            type="button"
+                                            onClick={() => setIsRawCodeEditMode(false)}
+                                            className="text-xs font-medium text-[#2C5545] hover:underline"
+                                          >
+                                            ← Quay lại chỉnh sửa trực quan như Word
+                                          </button>
+                                        </div>
+                                        <PageEditorPanel
+                                          value={page.markdown}
+                                          originalAiValue={page.originalAiMarkdown}
+                                          onChange={(next) =>
+                                            handleUpdatePageMarkdown(page.pageNumber, next)
+                                          }
+                                        />
+                                        <div className="bg-white px-4 sm:px-8 py-4 mx-auto max-w-[820px]">
+                                          <PhysicsPaperView
+                                            markdown={page.markdown}
+                                            editedHtml={page.editedHtml}
+                                            originalDataUrl={page.originalDataUrl}
+                                            pageNumber={page.pageNumber}
+                                            fontFamily={fontFamily}
+                                            scopeSuffix="cont"
+                                          />
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="mx-auto max-w-[820px]">
+                                        <VisualWordPageEditor
+                                          markdown={page.markdown}
+                                          editedHtml={page.editedHtml}
+                                          originalDataUrl={page.originalDataUrl}
+                                          pageNumber={page.pageNumber}
+                                          fontFamily={fontFamily}
+                                          onChangeHtml={(nextHtml) =>
+                                            handleUpdatePageHtml(page.pageNumber, nextHtml)
+                                          }
+                                          onResetToAi={() => handleResetPageHtml(page.pageNumber)}
+                                          onSwitchToRawCode={() => setIsRawCodeEditMode(true)}
+                                        />
+                                      </div>
+                                    )
+                                  ) : (
+                                    <div className="bg-white px-4 sm:px-8 py-4 mx-auto max-w-[820px]">
+                                      <PhysicsPaperView
+                                        markdown={page.markdown}
+                                        editedHtml={page.editedHtml}
+                                        originalDataUrl={page.originalDataUrl}
+                                        pageNumber={page.pageNumber}
+                                        fontFamily={fontFamily}
+                                        scopeSuffix="cont"
+                                      />
+                                    </div>
                                   )}
-                                  <div className="bg-white px-4 sm:px-8 py-4 mx-auto max-w-[820px]">
-                                    <PhysicsPaperView
-                                      markdown={page.markdown}
-                                      originalDataUrl={page.originalDataUrl}
-                                      pageNumber={page.pageNumber}
-                                      fontFamily={fontFamily}
-                                      scopeSuffix="cont"
-                                    />
-                                  </div>
                                 </>
                               )}
                             </div>
@@ -1991,8 +2139,18 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Right: Classic Crimson PDF Export Button */}
+                  {/* Right: Pre-Export Word-Style PDF Editor + Crimson PDF Export Button */}
                   <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={completedPages.length === 0}
+                      onClick={() => setIsPdfStudioOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#2E2720] bg-[#FAF8F2] border border-[#C9BEA6] hover:bg-[#EAE3D1] disabled:opacity-45 rounded transition-colors whitespace-nowrap"
+                    >
+                      <Pencil className="w-4 h-4 text-[#2C5545]" />
+                      Chỉnh PDF trước khi xuất
+                    </button>
+
                     <button
                       type="button"
                       disabled={isExportingPdf || completedPages.length === 0}
@@ -2013,6 +2171,19 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Full-Document Word-Style Pre-Export PDF Studio Modal */}
+      <PdfPreExportStudioModal
+        isOpen={isPdfStudioOpen}
+        pages={pages}
+        fontFamily={fontFamily}
+        isExportingPdf={isExportingPdf}
+        onClose={() => setIsPdfStudioOpen(false)}
+        onChangePageHtml={handleUpdatePageHtml}
+        onResetPageHtml={handleResetPageHtml}
+        onRemovePage={handleRemovePage}
+        onExportPdf={() => void handleExportPdf()}
+      />
 
       {/* API Key, Model & Quota Settings Modal */}
       <ApiKeyModal
