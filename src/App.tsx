@@ -59,38 +59,7 @@ import { PhysicsPaperView } from './components/PhysicsPaperView';
 import { PageEditorPanel } from './components/PageEditorPanel';
 import { VisualWordPageEditor } from './components/VisualWordPageEditor';
 import { PdfPreExportStudioModal } from './components/PdfPreExportStudioModal';
-
-/** Classic Vietnamese institutional Physics Atom Emblem (SVG) */
-const PhysicsEmblem: React.FC = () => (
-  <svg
-    viewBox="0 0 48 48"
-    className="w-10 h-10 shrink-0 text-[#7B1E23]"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    aria-hidden="true"
-  >
-    <ellipse cx="24" cy="24" rx="19" ry="7.5" stroke="currentColor" strokeWidth="2" />
-    <ellipse
-      cx="24"
-      cy="24"
-      rx="19"
-      ry="7.5"
-      transform="rotate(60 24 24)"
-      stroke="currentColor"
-      strokeWidth="2"
-    />
-    <ellipse
-      cx="24"
-      cy="24"
-      rx="19"
-      ry="7.5"
-      transform="rotate(120 24 24)"
-      stroke="currentColor"
-      strokeWidth="2"
-    />
-    <circle cx="24" cy="24" r="3.4" fill="currentColor" />
-  </svg>
-);
+import { BrandLogo } from './components/BrandLogo';
 
 export default function App() {
   // API Key & Model state
@@ -1060,17 +1029,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => void resetCurrentDocument()}
-            className="flex items-center gap-3.5 text-left group shrink-0"
+            className="flex items-center text-left group shrink-0 focus:outline-none"
+            aria-label="Số hóa Vật lý - Hệ thống phục hồi tài liệu"
           >
-            <PhysicsEmblem />
-            <div>
-              <div className="text-lg sm:text-xl font-extrabold tracking-tight text-[#7B1E23] group-hover:text-[#5E1418] transition-colors leading-tight">
-                HỆ THỐNG SỐ HÓA TÀI LIỆU VẬT LÝ
-              </div>
-              <div className="text-xs sm:text-sm font-medium text-[#5A5043] leading-snug mt-0.5">
-                Số hóa &amp; Phục hồi Tài liệu Giáo khoa
-              </div>
-            </div>
+            <BrandLogo />
           </button>
 
           <div className="flex items-center gap-3 shrink-0">
