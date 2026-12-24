@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import type { DigitizedPage, DocumentFontFamily } from '../types';
 import { cropAndEnhanceFiguresFromScan } from './cropEnhanceFigure';
-import { renderPhysicsMarkdownToHtml } from './renderPhysicsMarkdown';
+import { renderPhysicsMarkdownToHtml, sanitizeEditedHtml } from './renderPhysicsMarkdown';
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const downloadUrl = URL.createObjectURL(blob);
@@ -166,7 +166,9 @@ export async function exportPagesToPdfFile(
   sourceFileName: string,
   fontFamily: DocumentFontFamily
 ): Promise<void> {
-  const readyPages = pages.filter((p) => p.markdown.trim().length > 0);
+  const readyPages = pages.filter(
+    (p) => (p.editedHtml && p.editedHtml.trim().length > 0) || p.markdown.trim().length > 0
+  );
   if (readyPages.length === 0) {
     throw new Error('Chưa có trang nào được số hóa để xuất file PDF.');
   }
@@ -210,15 +212,20 @@ export async function exportPagesToPdfFile(
     let isFirstPdfSheet = true;
 
     for (const page of readyPages) {
-      const figureImages = page.originalDataUrl
-        ? await cropAndEnhanceFiguresFromScan(page.originalDataUrl, page.markdown)
-        : {};
+      let renderedHtml = '';
+      if (page.editedHtml && page.editedHtml.trim().length > 0) {
+        renderedHtml = sanitizeEditedHtml(page.editedHtml);
+      } else {
+        const figureImages = page.originalDataUrl
+          ? await cropAndEnhanceFiguresFromScan(page.originalDataUrl, page.markdown)
+          : {};
 
-      const renderedHtml = renderPhysicsMarkdownToHtml(page.markdown, {
-        pageScope: `pdf_p${page.pageNumber}`,
-        katexOutput: 'html',
-        figureImages,
-      });
+        renderedHtml = renderPhysicsMarkdownToHtml(page.markdown, {
+          pageScope: `pdf_p${page.pageNumber}`,
+          katexOutput: 'html',
+          figureImages,
+        });
+      }
 
       const sheet = document.createElement('div');
       sheet.className = `physics-paper ${fontClass}`;
@@ -228,6 +235,9 @@ export async function exportPagesToPdfFile(
       sheet.style.color = '#000000';
       sheet.style.boxSizing = 'border-box';
       sheet.innerHTML = renderedHtml;
+
+      // Remove screen-reader-only .katex-mathml nodes so html2canvas renders crisp KaTeX HTML only
+      sheet.querySelectorAll('.katex-mathml').forEach((node) => node.remove());
 
       // Fix table borders & empty column widths so html2canvas matches live preview 100%
       normalizeTablesForPdfCanvas(sheet);
