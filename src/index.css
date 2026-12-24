@@ -155,3 +155,15 @@
   display: block;
   background-color: #ffffff;
 }
+
+.physics-paper .physdoc-math-editable {
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 0 2px;
+  transition: background-color 0.15s ease;
+}
+
+.physics-paper .physdoc-math-editable:hover {
+  background-color: #fef3c7;
+  outline: 1px dashed #b45309;
+}
